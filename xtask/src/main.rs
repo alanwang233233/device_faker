@@ -259,10 +259,7 @@ fn lint(fix: bool) -> Result<()> {
                 command.arg("--release");
             }
             let build_type = if release { "release" } else { "debug" };
-            run_command(
-                &mut command,
-                &format!("cargo clippy ({abi}, {build_type})"),
-            )?;
+            run_command(&mut command, &format!("cargo clippy ({abi}, {build_type})"))?;
         }
     }
 
