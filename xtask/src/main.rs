@@ -17,6 +17,11 @@ use time::{OffsetDateTime, UtcOffset};
 use zip::{CompressionMethod, DateTime, write::FileOptions};
 use zip_ext::zip_create_from_directory_with_options;
 
+const ANDROID_TARGETS: &[(&str, &str)] = &[
+    ("aarch64-linux-android", "arm64-v8a"),
+    ("armv7-linux-androideabi", "armeabi-v7a"),
+];
+
 #[derive(Parser)]
 #[command(version, about, long_about = None)]
 struct Cli {
@@ -124,18 +129,18 @@ fn build(release: bool, verbose: bool) -> Result<()> {
     let _ = fs::remove_dir_all(&temp_dir);
     fs::create_dir_all(&temp_dir)?;
 
-    let mut cargo = cargo_ndk();
-    let args = vec!["build", "--target", "aarch64-linux-android"];
-    cargo.args(args);
-    if release {
-        cargo.arg("--release");
+    for (target, abi) in ANDROID_TARGETS {
+        let mut cargo = cargo_ndk(abi);
+        cargo.args(["build", "--target", target]);
+        if release {
+            cargo.arg("--release");
+        }
+        if verbose {
+            cargo.arg("--verbose");
+        }
+        run_command(&mut cargo, &format!("cargo ndk build ({abi})"))?;
     }
 
-    if verbose {
-        cargo.arg("--verbose");
-    }
-
-    run_command(&mut cargo, "cargo ndk build")?;
     // TODO(remove-cli): device_faker_cli 已不随模块打包（WebUI 的「ZIP/属性 → 模板」转换
     // 已在 utils/propsToTemplate.ts 纯前端实现，模块运行期也不需要它）。仍保留 crate 作为
     // 开发/排障用的命令行工具（`cargo run -p device_faker_cli -- ...`）。若确认无人再用，
@@ -155,19 +160,22 @@ fn build(release: bool, verbose: bool) -> Result<()> {
     if temp_dir.join(".gitignore").exists() {
         fs::remove_file(temp_dir.join(".gitignore")).context("failed to drop .gitignore")?;
     }
-    let so_source = bin_path(release);
-    if !so_source.exists() {
-        bail!(
-            "{} was not produced by the build (see the build output above)",
-            so_source.display()
-        );
+    for (target, abi) in ANDROID_TARGETS {
+        let so_source = bin_path(target, release);
+        if !so_source.exists() {
+            bail!(
+                "{} was not produced by the build (see the build output above)",
+                so_source.display()
+            );
+        }
+        let destination = temp_dir.join("zygisk").join(format!("{abi}.so"));
+        file::copy(
+            &so_source,
+            &destination,
+            &file::CopyOptions::new().overwrite(true),
+        )
+        .with_context(|| format!("failed to stage {}", destination.display()))?;
     }
-    file::copy(
-        &so_source,
-        temp_dir.join("zygisk/arm64-v8a.so"),
-        &file::CopyOptions::new().overwrite(true),
-    )
-    .context("failed to stage zygisk/arm64-v8a.so")?;
     let build_type = if release { "release" } else { "debug" };
     let package_path = Path::new("output").join(format!("device_faker-({build_type}).zip"));
 
@@ -204,25 +212,17 @@ fn zip_entry_modified_time(entry_path: &Path, local_offset: UtcOffset) -> Option
 fn check(release: bool, verbose: bool) -> Result<()> {
     // check 不需要链接，因此不需要 cargo-ndk 设置的 Android linker。
     // 同时避免与 -Z build-std 冲突导致 duplicate core lang item。
-    let mut cargo = Command::new("cargo");
-    cargo.args([
-        "+nightly",
-        "check",
-        "--target",
-        "aarch64-linux-android",
-        "-Z",
-        "trim-paths",
-    ]);
-
-    if release {
-        cargo.arg("--release");
+    for (target, abi) in ANDROID_TARGETS {
+        let mut cargo = Command::new("cargo");
+        cargo.args(["+nightly", "check", "--target", target, "-Z", "trim-paths"]);
+        if release {
+            cargo.arg("--release");
+        }
+        if verbose {
+            cargo.arg("--verbose");
+        }
+        run_command(&mut cargo, &format!("cargo check ({abi})"))?;
     }
-
-    if verbose {
-        cargo.arg("--verbose");
-    }
-
-    run_command(&mut cargo, "cargo ndk check")?;
 
     Ok(())
 }
@@ -248,21 +248,23 @@ fn format(verbose: bool) -> Result<()> {
 }
 
 fn lint(fix: bool) -> Result<()> {
-    let command_builder = |fix: bool| {
-        let mut command = cargo_ndk();
-        command.arg("clippy");
-        if fix {
-            command.args(["--fix", "--allow-dirty", "--allow-staged", "--all"]);
+    for (target, abi) in ANDROID_TARGETS {
+        for release in [false, true] {
+            let mut command = cargo_ndk(abi);
+            command.args(["clippy", "--target", target]);
+            if fix {
+                command.args(["--fix", "--allow-dirty", "--allow-staged", "--all"]);
+            }
+            if release {
+                command.arg("--release");
+            }
+            let build_type = if release { "release" } else { "debug" };
+            run_command(
+                &mut command,
+                &format!("cargo clippy ({abi}, {build_type})"),
+            )?;
         }
-        command.args(["--target", "aarch64-linux-android"]);
-        command
-    };
-
-    run_command(&mut command_builder(fix), "cargo clippy")?;
-    run_command(
-        command_builder(fix).arg("--release"),
-        "cargo clippy --release",
-    )?;
+    }
 
     Ok(())
 }
@@ -321,17 +323,17 @@ fn temp_dir(release: bool) -> PathBuf {
         .join(if release { "release" } else { "debug" })
 }
 
-fn bin_path(release: bool) -> PathBuf {
+fn bin_path(target: &str, release: bool) -> PathBuf {
     Path::new("target")
-        .join("aarch64-linux-android")
+        .join(target)
         .join(if release { "release" } else { "debug" })
         .join("libzygisk.so")
 }
 
-fn cargo_ndk() -> Command {
+fn cargo_ndk(abi: &str) -> Command {
     let mut command = Command::new("cargo");
     command
-        .args(["+nightly", "ndk", "--platform", "31", "-t", "arm64-v8a"])
+        .args(["+nightly", "ndk", "--platform", "31", "-t", abi])
         .env("RUSTFLAGS", "-C default-linker-libraries");
     command
 }

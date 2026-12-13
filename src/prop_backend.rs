@@ -177,6 +177,11 @@ impl PropBackend {
 
     /// 运行期解析 bionic 属性后端。失败时返回 `Err`，调用方应降级。
     pub fn resolve() -> anyhow::Result<Self> {
+        #[cfg(not(target_arch = "aarch64"))]
+        bail!("bionic property backend introspection is only implemented for AArch64");
+
+        #[cfg(target_arch = "aarch64")]
+        {
         // maps 文本留在栈上，`maps` 里的所有字段都借用它。
         let maps_text = std::fs::read_to_string(procmaps::SELF_MAPS).unwrap_or_default();
         let Some(maps) = Maps::parse(&maps_text) else {
@@ -216,6 +221,7 @@ impl PropBackend {
             stride: array.stride,
             pa_off: array.pa_off,
         })
+        }
     }
 
     /// 是否有 context 节点引用了这个属性区。

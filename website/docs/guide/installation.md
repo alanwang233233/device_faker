@@ -11,7 +11,10 @@ Device Faker **不支持 Magisk 自带的 Zygisk**，需要第三方 Zygisk 实�
 | 条件 | 要求 |
 |------|------|
 | Zygisk 实现 | 除 Magisk 自带 Zygisk 外均可 |
-| 架构 | arm64 |
+| 架构 | arm64-v8a、armeabi-v7a |
+
+32 位 ARM 进程可使用 `armeabi-v7a` 版本。该架构下属性区使用原地 COW 降级路径；
+需要改写不可读属性区 context 的配置不会生效。
 
 ## 下载
 
