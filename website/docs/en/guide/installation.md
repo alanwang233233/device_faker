@@ -13,7 +13,10 @@ Install it and reboot before installing this module. Otherwise installation abor
 | Item | Requirement |
 |------|-------------|
 | Zygisk implementation | Any implementation other than Magisk's built-in Zygisk |
-| Architecture | arm64 |
+| Architecture | arm64-v8a, armeabi-v7a |
+
+32-bit ARM processes use the `armeabi-v7a` library. Property spoofing falls back to
+in-place COW on this ABI, so spoofing properties in unreadable contexts is unsupported.
 
 ## Download
 

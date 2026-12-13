@@ -26,6 +26,11 @@
 
 use std::ffi::{c_char, c_int, c_long, c_uint, c_void};
 
+#[cfg(all(target_os = "android", target_pointer_width = "32"))]
+type TimeT = i32;
+#[cfg(not(all(target_os = "android", target_pointer_width = "32")))]
+type TimeT = i64;
+
 // ── bionic 动态符号 ────────────────────────────────────────────────────────
 
 /// bionic `const prop_info* __system_property_find(const char* name)` 的函数签名。
@@ -162,14 +167,15 @@ impl Default for Tm {
 
 unsafe extern "C" {
     /// `localtime_r(timer, result)`：成功返回 `result`，失败返回空指针。
-    fn localtime_r(timer: *const i64, result: *mut Tm) -> *mut Tm;
+    fn localtime_r(timer: *const TimeT, result: *mut Tm) -> *mut Tm;
 }
 
 /// 把 Unix 秒数转成设备本地时间（跟随系统时区，等价于 `localtime_r`）。
 /// 失败（`localtime_r` 返回空）返回 `None`。
 pub(crate) fn local_time(unix_secs: i64) -> Option<Tm> {
     // SAFETY: `tm` 全零对 libc 是合法输入，`localtime_r` 会覆盖它；返回值非空即写入成功。
-    // bionic 的 `time_t` 在 64 位目标上是 64 位。
+    // 32 位 Android 的 bionic `time_t` 是 32 位；无法表示的时间戳不格式化。
+    let unix_secs = TimeT::try_from(unix_secs).ok()?;
     let mut tm = Tm::default();
     let ok = !unsafe { localtime_r(&unix_secs, &mut tm) }.is_null();
     ok.then_some(tm)

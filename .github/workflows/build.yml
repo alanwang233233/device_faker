@@ -9,6 +9,8 @@ on:
       - 'device_faker_cli/**'
       - 'module/**'
       - 'webui/**'
+      - 'xtask/**'
+      - 'website/docs/**'
       - '.github/workflows/build.yml'
   pull_request:
     paths:
@@ -17,11 +19,17 @@ on:
       - 'device_faker_cli/**'
       - 'module/**'
       - 'webui/**'
+      - 'xtask/**'
+      - 'website/docs/**'
       - '.github/workflows/build.yml'
+  release:
+    types: [published]
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     
     steps:
       - name: Checkout repository
@@ -47,7 +55,7 @@ jobs:
         with:
           components: rust-src
           toolchain: nightly
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android, armv7-linux-androideabi
       
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -80,9 +88,10 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: device_faker
-          path: module/
-      
+          name: device_faker-module
+          path: output/device_faker-(release).zip
+          if-no-files-found: error
+
       - name: Upload
         if: github.event_name == 'push'
         env:
@@ -143,3 +152,23 @@ jobs:
             -F "message_thread_id=${MESSAGE_THREAD_ID}" \
             -F "media=${MEDIA_JSON}" \
             -F "file=@output/device_faker-(release).zip"
+
+  publish-release:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download module artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: device_faker-module
+          path: output
+
+      - name: Upload module to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" "output/device_faker-(release).zip" --clobber
